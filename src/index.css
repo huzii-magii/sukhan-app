@@ -1,0 +1,273 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  /* Light Theme Tokens (inspired by soft daylight mint/lavender pastel editorial UI) */
+  :root {
+    --bg-app: #F3F5F2;
+    --bg-shell: #F9FAF8;
+    --bg-elevated: #FFFFFF;
+    --glass-surface: rgba(255, 255, 255, 0.78);
+    --glass-border: rgba(17, 24, 39, 0.1);
+    --text-primary: #111827;
+    --text-secondary: rgba(17, 24, 39, 0.65);
+    --text-muted: rgba(17, 24, 39, 0.48);
+    --chip-bg: rgba(17, 24, 39, 0.055);
+    --chip-border: rgba(17, 24, 39, 0.11);
+    --divider: rgba(17, 24, 39, 0.09);
+    --accent: #B48A1E;
+    --accent-contrast: #FFFFFF;
+    --accent-soft: rgba(180, 138, 30, 0.14);
+    --accent-border: rgba(180, 138, 30, 0.42);
+  }
+
+  /* Dark Obsidian Theme Tokens */
+  .dark {
+    --bg-app: #0E1116;
+    --bg-shell: #0E1116;
+    --bg-elevated: #141821;
+    --glass-surface: rgba(255, 255, 255, 0.06);
+    --glass-border: rgba(255, 255, 255, 0.12);
+    --text-primary: #F3F4F6;
+    --text-secondary: rgba(243, 244, 246, 0.66);
+    --text-muted: rgba(243, 244, 246, 0.46);
+    --chip-bg: rgba(255, 255, 255, 0.06);
+    --chip-border: rgba(255, 255, 255, 0.12);
+    --divider: rgba(255, 255, 255, 0.09);
+    --accent: #D4AF37;
+    --accent-contrast: #0E1116;
+    --accent-soft: rgba(212, 175, 55, 0.16);
+    --accent-border: rgba(212, 175, 55, 0.45);
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    overflow-x: hidden;
+    transition: background-color 0.25s ease, color 0.25s ease;
+  }
+}
+
+.font-sans-ui {
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.font-editorial {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+}
+
+.font-urdu {
+  font-family: 'Noto Nastaliq Urdu', 'Jameel Noori Nastaleeq', serif;
+  direction: rtl;
+  unicode-bidi: isolate;
+  line-height: 2.18;
+  letter-spacing: 0;
+}
+
+.sukhan-glass {
+  background: var(--glass-surface);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+/* Subtle custom scrollbar inside the 390px mobile frame */
+.sukhan-scroll::-webkit-scrollbar {
+  width: 3px;
+  height: 3px;
+}
+
+.sukhan-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.sukhan-scroll::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 128, 0.28);
+  border-radius: 9999px;
+}
+
+.sukhan-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(128, 128, 128, 0.28) transparent;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes sheetSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheetSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes toastPop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -10px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+.animate-toast-pop {
+  animation: toastPop 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Card Entrance Animations */
+@keyframes animFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes animBlurIn {
+  from {
+    opacity: 0;
+    filter: blur(10px);
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+    transform: scale(1);
+  }
+}
+
+@keyframes animInkSpread {
+  from {
+    opacity: 0;
+    clip-path: inset(0 50% 0 50%);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+    filter: blur(0);
+  }
+}
+
+@keyframes animGlowPulse {
+  0% {
+    text-shadow: 0 0 0 transparent;
+  }
+  45% {
+    text-shadow: 0 0 22px var(--accent);
+  }
+  100% {
+    text-shadow: 0 0 0 transparent;
+  }
+}
+
+@keyframes animWordReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.card-anim-fade-up {
+  animation: animFadeUp 0.42s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.card-anim-blur-in {
+  animation: animBlurIn 0.48s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.card-anim-ink-spread {
+  animation: animInkSpread 0.52s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.card-anim-glow-pulse .key-glow-word {
+  animation: animGlowPulse 1.6s ease-in-out 1;
+}
+
+.card-anim-word-reveal .word-reveal-token {
+  display: inline-block;
+  animation: animWordReveal 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-anim-fade-up,
+  .card-anim-blur-in,
+  .card-anim-ink-spread,
+  .card-anim-glow-pulse .key-glow-word,
+  .card-anim-word-reveal .word-reveal-token,
+  .animate-sheet-up,
+  .animate-toast-pop {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* Waveform bars for Speak It self-rated practice */
+@keyframes wavePulse {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.wave-bar {
+  animation: wavePulse 0.75s ease-in-out infinite;
+}
+
+/* Range slider styling */
+input[type="range"].sukhan-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(128, 128, 128, 0.28);
+  outline: none;
+}
+
+input[type="range"].sukhan-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-app);
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+input[type="range"].sukhan-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: var(--accent);
+  border: 2px solid var(--bg-app);
+  cursor: pointer;
+}

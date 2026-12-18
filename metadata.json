@@ -1,0 +1,6 @@
+{
+  "name": "Sukhan",
+  "description": "An Urdu (Rekhta & Adabi) and English fluency wallpaper and live card studio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
