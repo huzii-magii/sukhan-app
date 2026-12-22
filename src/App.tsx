@@ -18,7 +18,6 @@ import {
   Wand2,
 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
-import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
 import { VOCAB_ENTRIES } from './data/vocabData';
 import { QUOTE_ENTRIES } from './data/quotesData';
@@ -768,15 +767,9 @@ export default function App() {
     const text = JSON.stringify(payload, null, 2);
     if (isNativeApp) {
       try {
-        const file = await Filesystem.writeFile({
-          path: 'sukhan-local-backup.json',
-          data: text,
-          directory: Directory.Cache,
-          encoding: Encoding.UTF8,
-        });
         await Share.share({
           title: 'Sukhan backup',
-          url: file.uri,
+          text,
           dialogTitle: 'Save or share your Sukhan items',
         });
         showToast('Backup file ready');
