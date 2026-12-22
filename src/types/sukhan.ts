@@ -136,6 +136,8 @@ export type WallpaperCategory =
   | 'Bright Test'
   | 'My Wallpapers';
 
+export type WallpaperOrigin = 'original-home' | 'original-lock';
+
 export interface WallpaperItem {
   id: string;
   name: string;
@@ -144,6 +146,8 @@ export interface WallpaperItem {
   patternType?: 'lattice' | 'arch' | 'dots' | 'waves' | 'calligraphy' | 'grid' | 'none';
   imageUrl?: string;
   isUserUploaded?: boolean;
+  /** Set for the copy of the phone's own wallpaper that Sukhan keeps. */
+  origin?: WallpaperOrigin;
   packId?: string;
   dim: number;
   blur: number;
@@ -163,6 +167,8 @@ export interface WallpaperPack {
 }
 
 export type LockPosition = 'top' | 'center' | 'bottom';
+
+export type ApplyTarget = 'home' | 'lock' | 'both';
 
 export type DevicePresetId = 'small' | 'standard' | 'tall' | 'tablet';
 
@@ -269,6 +275,10 @@ export interface AppSettings {
   lockPosition: LockPosition;
   showOnLockScreen: boolean;
   refreshLockAutomatically: boolean;
+  /** Which screen Sukhan changes when you tap Apply and during auto-change. */
+  applyTarget: ApplyTarget;
+  /** 0 = Sukhan picks the gap from your cards. Otherwise minutes between changes. */
+  changeEveryMin: number;
   onboardingCompleted: boolean;
   userGoal: OnboardingGoal;
   userLevel: OnboardingLevel;

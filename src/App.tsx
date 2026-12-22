@@ -3,16 +3,23 @@ import {
   Check,
   Download,
   Home as HomeIcon,
+  ImageDown,
   Layers,
   Lock,
   Minus,
   Moon,
   Plus,
+  RefreshCw,
   Search,
   Sliders,
   Sun,
   Trash2,
+  Undo2,
+  Wand2,
 } from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
+import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { VOCAB_ENTRIES } from './data/vocabData';
 import { QUOTE_ENTRIES } from './data/quotesData';
 import { IDIOM_ENTRIES } from './data/idiomsData';
@@ -31,6 +38,7 @@ import {
   DOWNLOADABLE_PACKS,
 } from './data/wallpapersData';
 import {
+  ApplyTarget,
   AppSettings,
   CollectionItem,
   CustomStyleConfig,
@@ -53,6 +61,19 @@ import { DesignTab } from './components/DesignTab';
 import { SettingsTab } from './components/SettingsTab';
 import { OnboardingFlow } from './components/OnboardingFlow';
 import { LegalDocKind, LegalDocsSheet } from './components/LegalDocsSheet';
+import { WallpaperEngineSection } from './components/WallpaperEngineSection';
+import { cachedOriginalItems, useWallpaperEngine } from './native/useWallpaperEngine';
+import { isNativeApp } from './native/sukhan';
+import {
+  SavedState,
+  clearSavedState,
+  loadSavedState,
+  restoreEntries,
+  snapshotEntries,
+  snapshotWallpapers,
+  writeSavedState,
+} from './utils/persist';
+import { clearImages, deleteImage, downscaleImage, getImage, putImage } from './utils/blobStore';
 
 const ALL_INITIAL_ENTRIES: SukhanEntry[] = [
   ...VOCAB_ENTRIES,
@@ -61,9 +82,36 @@ const ALL_INITIAL_ENTRIES: SukhanEntry[] = [
   ...SLANG_ROTATION_ENTRIES,
 ];
 
+const BASE_ENTRY_IDS = new Set(ALL_INITIAL_ENTRIES.map((e) => e.id));
+const SAVED: SavedState | null = loadSavedState();
+
+function buildWallpapers(saved: SavedState | null): WallpaperItem[] {
+  const tuning = saved?.wallpaperTuning ?? {};
+  const downloaded = new Set(saved?.downloadedPackIds ?? []);
+  const packItems: WallpaperItem[] = DOWNLOADABLE_PACKS.filter((p) => downloaded.has(p.id)).flatMap(
+    (p) =>
+      p.wallpapers.map((w) => ({
+        ...w,
+        dim: 20,
+        blur: 0,
+        autoContrast: true,
+        posX: 50,
+        posY: 50,
+      }))
+  );
+  const mine: WallpaperItem[] = (saved?.userWallpapers ?? []).map((w) => ({ ...w }));
+  const originals = isNativeApp ? cachedOriginalItems() : [];
+  return [...originals, ...mine, ...packItems, ...BUILTIN_WALLPAPERS].map((w) =>
+    tuning[w.id] ? { ...w, ...tuning[w.id] } : w
+  );
+}
+
 type ActiveSheet =
   | null
   | { type: 'apply' }
+  | { type: 'prepare-rotation' }
+  | { type: 'pick-original' }
+  | { type: 'restore-missing' }
   | { type: 'timing' }
   | { type: 'download-packs' }
   | { type: 'update-content' }
@@ -72,32 +120,63 @@ type ActiveSheet =
 export default function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [designSubTab, setDesignSubTab] = useState<'styles' | 'wallpapers'>('styles');
-  const [entries, setEntries] = useState<SukhanEntry[]>(ALL_INITIAL_ENTRIES);
-  const [activeEntryId, setActiveEntryId] = useState<string>(ALL_INITIAL_ENTRIES[0].id);
+  const [entries, setEntries] = useState<SukhanEntry[]>(() =>
+    SAVED ? restoreEntries(ALL_INITIAL_ENTRIES, SAVED) : ALL_INITIAL_ENTRIES
+  );
+  const [activeEntryId, setActiveEntryId] = useState<string>(() => {
+    const wanted = SAVED?.activeEntryId;
+    return wanted && ALL_INITIAL_ENTRIES.concat(SAVED?.extraEntries ?? []).some((e) => e.id === wanted)
+      ? wanted
+      : ALL_INITIAL_ENTRIES[0].id;
+  });
 
   // Collections state
-  const [collections, setCollections] = useState<CollectionItem[]>(STARTER_COLLECTIONS);
+  const [collections, setCollections] = useState<CollectionItem[]>([
+    ...(SAVED?.collections ?? []),
+    ...STARTER_COLLECTIONS,
+  ]);
 
   // Learn Tab local state
-  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>(['l1-01']);
-  const [reviewQueueIds, setReviewQueueIds] = useState<string[]>(['l1-02', 'l2-01']);
-  const [streakDays, setStreakDays] = useState<number>(3);
+  const [completedLessonIds, setCompletedLessonIds] = useState<string[]>(
+    SAVED?.completedLessonIds ?? ['l1-01']
+  );
+  const [reviewQueueIds, setReviewQueueIds] = useState<string[]>(
+    SAVED?.reviewQueueIds ?? ['l1-02', 'l2-01']
+  );
+  const [streakDays, setStreakDays] = useState<number>(SAVED?.streakDays ?? 3);
 
   // Styles state
-  const [myStyles, setMyStyles] = useState<TemplateStyle[]>([]);
-  const [selectedStyleId, setSelectedStyleId] = useState<string>('c02-gold-border');
+  const [myStyles, setMyStyles] = useState<TemplateStyle[]>(SAVED?.myStyles ?? []);
+  const [selectedStyleId, setSelectedStyleId] = useState<string>(
+    SAVED?.selectedStyleId ?? 'c02-gold-border'
+  );
   const [customConfig, setCustomConfig] = useState<CustomStyleConfig>(
-    TEMPLATE_STYLES.find((t) => t.id === 'c02-gold-border')?.config ?? BASE_CUSTOM_CONFIG
+    SAVED?.customConfig ??
+      TEMPLATE_STYLES.find((t) => t.id === 'c02-gold-border')?.config ??
+      BASE_CUSTOM_CONFIG
   );
 
   // Wallpapers & Packs state
-  const [wallpapers, setWallpapers] = useState<WallpaperItem[]>(BUILTIN_WALLPAPERS);
-  const [selectedWallpaperId, setSelectedWallpaperId] = useState<string>(BUILTIN_WALLPAPERS[0].id);
-  const [packs, setPacks] = useState<WallpaperPack[]>(DOWNLOADABLE_PACKS);
+  const [wallpapers, setWallpapers] = useState<WallpaperItem[]>(() => buildWallpapers(SAVED));
+  const [selectedWallpaperId, setSelectedWallpaperId] = useState<string>(() => {
+    const all = buildWallpapers(SAVED);
+    return all.some((w) => w.id === SAVED?.selectedWallpaperId)
+      ? (SAVED?.selectedWallpaperId as string)
+      : BUILTIN_WALLPAPERS[0].id;
+  });
+  const [packs, setPacks] = useState<WallpaperPack[]>(() =>
+    DOWNLOADABLE_PACKS.map((p) => ({
+      ...p,
+      downloaded: (SAVED?.downloadedPackIds ?? []).includes(p.id),
+    }))
+  );
 
   // Settings & Applied Target state
-  const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
-  const [appliedTargetLabel, setAppliedTargetLabel] = useState<string>('Lock & Home Screen');
+  const [settings, setSettings] = useState<AppSettings>({ ...DEFAULT_SETTINGS, ...SAVED?.settings });
+  const [appliedTargetLabel, setAppliedTargetLabel] = useState<string>(
+    SAVED?.appliedTargetLabel ?? 'Not applied yet'
+  );
+  const pickOriginalInputRef = useRef<HTMLInputElement | null>(null);
   const [showOnboarding, setShowOnboarding] = useState<boolean>(false);
 
   // Readability Report from Canvas sampler
@@ -233,6 +312,155 @@ export default function App() {
     },
     [showToast]
   );
+
+  // ---- Remember everything between launches
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      writeSavedState({
+        version: 1,
+        ...snapshotEntries(entries, BASE_ENTRY_IDS),
+        activeEntryId,
+        collections: collections.filter((c) => !c.isStarter),
+        completedLessonIds,
+        reviewQueueIds,
+        streakDays,
+        myStyles,
+        selectedStyleId,
+        customConfig,
+        ...snapshotWallpapers(wallpapers),
+        downloadedPackIds: packs.filter((p) => p.downloaded).map((p) => p.id),
+        selectedWallpaperId,
+        settings,
+        appliedTargetLabel,
+      });
+    }, 400);
+    return () => window.clearTimeout(handle);
+  }, [
+    entries,
+    activeEntryId,
+    collections,
+    completedLessonIds,
+    reviewQueueIds,
+    streakDays,
+    myStyles,
+    selectedStyleId,
+    customConfig,
+    wallpapers,
+    packs,
+    selectedWallpaperId,
+    settings,
+    appliedTargetLabel,
+  ]);
+
+  // Uploaded photos live in IndexedDB. Bring them back after a restart.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const pending = (SAVED?.userWallpapers ?? []).filter((w) => w.isUserUploaded);
+      for (const wp of pending) {
+        const blob = await getImage(wp.id);
+        if (cancelled) return;
+        if (blob) {
+          const url = URL.createObjectURL(blob);
+          setWallpapers((prev) => prev.map((w) => (w.id === wp.id ? { ...w, imageUrl: url } : w)));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const patchSettings = useCallback((patch: Partial<AppSettings>) => {
+    setSettings((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const accentVars = useMemo(
+    () =>
+      ({
+        '--accent': activeAccentHex,
+        '--accent-contrast': activeAccentContrast,
+        '--accent-soft': currentAccent.soft,
+        '--accent-border': currentAccent.border,
+      }) as React.CSSProperties,
+    [activeAccentHex, activeAccentContrast, currentAccent]
+  );
+
+  const engine = useWallpaperEngine({
+    entries,
+    currentEntry,
+    selectedWallpaper,
+    styleConfig: customConfig,
+    settings,
+    accentHex: activeAccentHex,
+    accentVars,
+    autoTextColor: readabilityReport.recommendedTextColor,
+    setWallpapers,
+    selectWallpaper: setSelectedWallpaperId,
+    patchSettings,
+    showToast,
+  });
+
+  // Turning auto-change on or off needs the native engine, so those changes go through here.
+  const handleUpdateSettings = useCallback(
+    (patch: Partial<AppSettings>) => {
+      if (!isNativeApp) {
+        patchSettings(patch);
+        return;
+      }
+      const { rotationMode, refreshLockAutomatically, ...rest } = patch;
+      const wantsOn = rotationMode === 'always' || refreshLockAutomatically === true;
+      const wantsOff = rotationMode === 'active-only' || refreshLockAutomatically === false;
+      if (Object.keys(rest).length > 0) patchSettings(rest);
+      if (wantsOn && !engine.autoOn) {
+        setActiveSheet({ type: 'prepare-rotation' });
+      } else if (wantsOff && engine.autoOn) {
+        void engine.disableAutoChange();
+      }
+    },
+    [engine, patchSettings]
+  );
+
+  const handleUseCurrentWallpaper = async () => {
+    setActiveSheet(null);
+    const ok = await engine.useCurrentWallpaper();
+    if (!ok) setActiveSheet({ type: 'pick-original' });
+  };
+
+  const handleRestoreOriginal = async () => {
+    setActiveSheet(null);
+    const result = await engine.restoreOriginal(settings.applyTarget);
+    if (result === 'missing') setActiveSheet({ type: 'restore-missing' });
+  };
+
+  const handleApplyTarget = async (target: ApplyTarget, label: string) => {
+    setActiveSheet(null);
+    if (!isNativeApp) {
+      showToast('Setting the wallpaper works in the Android app');
+      return;
+    }
+    const ok = await engine.applyNow(target);
+    if (ok) setAppliedTargetLabel(label);
+  };
+
+  // Android back button: close sheets first, then go Home, then leave the app.
+  const backStateRef = useRef({ activeSheet, legalSheetKind, showOnboarding, activeTab });
+  backStateRef.current = { activeSheet, legalSheetKind, showOnboarding, activeTab };
+  useEffect(() => {
+    if (!isNativeApp) return undefined;
+    let remove: (() => void) | undefined;
+    CapApp.addListener('backButton', () => {
+      const state = backStateRef.current;
+      if (state.legalSheetKind) setLegalSheetKind(null);
+      else if (state.activeSheet) setActiveSheet(null);
+      else if (state.showOnboarding) setShowOnboarding(false);
+      else if (state.activeTab !== 'home') setActiveTab('home');
+      else void CapApp.minimizeApp();
+    }).then((handle) => {
+      remove = () => void handle.remove();
+    });
+    return () => remove?.();
+  }, []);
 
   const handleNext = useCallback(() => {
     if (currentEntry.pinned) {
@@ -484,24 +712,32 @@ export default function App() {
     setWallpapers((prev) => prev.map((wp) => (wp.id === id ? { ...wp, ...patch } : wp)));
   };
 
-  const handleUploadWallpapers = (files: FileList) => {
-    const newItems: WallpaperItem[] = Array.from(files).map((file, i) => ({
-      id: `upload-${Date.now()}-${i}`,
-      name: file.name.replace(/\.[^/.]+$/, '').slice(0, 18) || `Upload ${i + 1}`,
-      category: 'My Wallpapers',
-      backgroundCss: '#0E1116',
-      imageUrl: URL.createObjectURL(file),
-      isUserUploaded: true,
-      dim: 25,
-      blur: 0,
-      autoContrast: true,
-      posX: 50,
-      posY: 50,
-    }));
+  const handleUploadWallpapers = async (files: FileList) => {
+    const picked = Array.from(files);
+    const newItems: WallpaperItem[] = [];
+    for (let i = 0; i < picked.length; i += 1) {
+      const file = picked[i];
+      const id = `upload-${Date.now()}-${i}`;
+      const blob = await downscaleImage(file);
+      await putImage(id, blob);
+      newItems.push({
+        id,
+        name: file.name.replace(/\.[^/.]+$/, '').slice(0, 18) || `Upload ${i + 1}`,
+        category: 'My Wallpapers',
+        backgroundCss: '#0E1116',
+        imageUrl: URL.createObjectURL(blob),
+        isUserUploaded: true,
+        dim: 25,
+        blur: 0,
+        autoContrast: true,
+        posX: 50,
+        posY: 50,
+      });
+    }
     if (newItems.length > 0) {
       setWallpapers((prev) => [...newItems, ...prev]);
       setSelectedWallpaperId(newItems[0].id);
-      showToast(`${newItems.length} wallpaper${newItems.length > 1 ? 's' : ''} added locally`);
+      showToast(`${newItems.length} wallpaper${newItems.length > 1 ? 's' : ''} saved on this phone`);
     }
   };
 
@@ -519,7 +755,7 @@ export default function App() {
   };
 
   // Export & Delete Local Data
-  const handleExportJson = () => {
+  const handleExportJson = async () => {
     const payload = {
       exportedAt: new Date().toISOString(),
       customItems: entries.filter((e) => e.isCustomUserItem),
@@ -529,9 +765,27 @@ export default function App() {
       completedLessonIds,
       settings,
     };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], {
-      type: 'application/json',
-    });
+    const text = JSON.stringify(payload, null, 2);
+    if (isNativeApp) {
+      try {
+        const file = await Filesystem.writeFile({
+          path: 'sukhan-local-backup.json',
+          data: text,
+          directory: Directory.Cache,
+          encoding: Encoding.UTF8,
+        });
+        await Share.share({
+          title: 'Sukhan backup',
+          url: file.uri,
+          dialogTitle: 'Save or share your Sukhan items',
+        });
+        showToast('Backup file ready');
+      } catch {
+        showToast('Could not create the backup file');
+      }
+      return;
+    }
+    const blob = new Blob([text], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -552,6 +806,11 @@ export default function App() {
     setReviewQueueIds([]);
     setStreakDays(0);
     setSettings(DEFAULT_SETTINGS);
+    setPacks(DOWNLOADABLE_PACKS);
+    setAppliedTargetLabel('Not applied yet');
+    clearSavedState();
+    void clearImages();
+    void engine.wipeNative();
     showToast('All local personal data cleared');
   };
 
@@ -626,6 +885,7 @@ export default function App() {
   const handleConfirmDelete = () => {
     if (activeSheet?.type !== 'confirm-delete') return;
     if (activeSheet.targetKind === 'wallpaper') {
+      void deleteImage(activeSheet.id);
       const remaining = wallpapers.filter((w) => w.id !== activeSheet.id);
       setWallpapers(remaining);
       if (selectedWallpaperId === activeSheet.id && remaining.length > 0) {
@@ -666,7 +926,7 @@ export default function App() {
       {/* Centered 390px Mobile Frame */}
       <section
         aria-label="Sukhan mobile app prototype"
-        className="relative z-10 w-full max-w-[390px] h-dvh md:h-[836px] md:max-h-[844px] bg-[var(--bg-shell)] md:rounded-[44px] md:border md:border-[var(--glass-border)] md:shadow-[0_32px_90px_rgba(0,0,0,0.35)] dark:md:shadow-[0_32px_90px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden transition-colors"
+        className={`relative z-10 w-full ${isNativeApp ? 'max-w-[520px]' : 'max-w-[390px]'} h-dvh md:h-[836px] md:max-h-[844px] bg-[var(--bg-shell)] md:rounded-[44px] md:border md:border-[var(--glass-border)] md:shadow-[0_32px_90px_rgba(0,0,0,0.35)] dark:md:shadow-[0_32px_90px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden transition-colors`}
       >
         {/* Toast Banner */}
         {toastMsg && (
@@ -731,8 +991,46 @@ export default function App() {
           </div>
         </header>
 
+        {engine.stage}
+        <input
+          ref={pickOriginalInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) {
+              setActiveSheet(null);
+              void engine.saveOriginalFromPhoto(file);
+            }
+          }}
+        />
+
         {/* Scrollable Viewport */}
         <div className="flex-1 overflow-y-auto sukhan-scroll pb-24">
+          {engine.autoOn && engine.rotationStatus?.enabled &&
+            (engine.queueStale || engine.rotationStatus.remaining < 4) && (
+              <div
+                className="mx-4 mb-2 rounded-2xl border px-3 py-2 flex items-center justify-between gap-2"
+                style={{ backgroundColor: 'var(--accent-soft)', borderColor: 'var(--accent-border)' }}
+              >
+                <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
+                  {engine.queueStale
+                    ? 'Your look changed. Refresh the auto-change queue.'
+                    : 'Auto-change queue is nearly empty.'}
+                </span>
+                <button
+                  type="button"
+                  disabled={engine.busy}
+                  onClick={() => void engine.refreshQueue()}
+                  className="min-h-[32px] px-3 rounded-full text-[11.5px] font-semibold shrink-0 disabled:opacity-60"
+                  style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-contrast)' }}
+                >
+                  Refresh
+                </button>
+              </div>
+            )}
           {activeTab === 'home' && (
             <HomeTab
               entries={activeDeck}
@@ -752,7 +1050,7 @@ export default function App() {
               onChangeLockPosition={(pos: LockPosition) =>
                 setSettings((prev) => ({ ...prev, lockPosition: pos }))
               }
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={handleUpdateSettings}
               onOpenStyles={() => {
                 setDesignSubTab('styles');
                 setActiveTab('design');
@@ -791,7 +1089,7 @@ export default function App() {
               onToggleEntry={handleToggleEntry}
               onChangeDuration={handleChangeDuration}
               onChangeFrequency={handleChangeFrequency}
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={handleUpdateSettings}
               onJumpToEntry={(id) => {
                 setActiveEntryId(id);
                 setActiveTab('home');
@@ -821,7 +1119,7 @@ export default function App() {
               initialSubTab={designSubTab}
               onSelectTemplate={handleSelectTemplate}
               onUpdateConfig={handleUpdateConfig}
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={handleUpdateSettings}
               onResetStyle={handleResetStyle}
               onSaveMyStyle={handleSaveMyStyle}
               onDeleteMyStyle={(id) => {
@@ -857,7 +1155,7 @@ export default function App() {
           {activeTab === 'settings' && (
             <SettingsTab
               settings={settings}
-              onUpdateSettings={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+              onUpdateSettings={handleUpdateSettings}
               onOpenTimingSheet={openTimingSheet}
               onCheckUpdates={() => {
                 setSettings((prev) => ({ ...prev, lastUpdatedLabel: 'Updated just now' }));
@@ -868,6 +1166,24 @@ export default function App() {
               onOpenLegalSheet={setLegalSheetKind}
               onExportJson={handleExportJson}
               onReplayOnboarding={() => setShowOnboarding(true)}
+              engineSection={
+                <WallpaperEngineSection
+                  isNative={isNativeApp}
+                  settings={settings}
+                  status={engine.rotationStatus}
+                  autoOn={engine.autoOn}
+                  queueStale={engine.queueStale}
+                  intervalLabel={engine.plan.intervalLabel}
+                  coverageHours={engine.plan.coverageHours}
+                  originalSaved={engine.originalState === 'saved'}
+                  busy={engine.busy}
+                  onUpdateSettings={handleUpdateSettings}
+                  onRefreshQueue={() => void engine.refreshQueue()}
+                  onRestoreOriginal={() => void handleRestoreOriginal()}
+                  onUseCurrentWallpaper={() => void handleUseCurrentWallpaper()}
+                  onOpenBatterySettings={() => void engine.openBatterySettings()}
+                />
+              }
             />
           )}
         </div>
@@ -937,27 +1253,34 @@ export default function App() {
           subtitle={`Apply "${selectedStyleName}" with ${selectedWallpaper.name}`}
         >
           <div className="space-y-2.5">
+            {!isNativeApp && (
+              <div className="rounded-2xl bg-[var(--chip-bg)] border border-[var(--glass-border)] p-3 text-[12px] text-[var(--text-secondary)] leading-relaxed">
+                You are using the web version. It shows exactly how your card will look, but only the
+                Sukhan Android app can set the phone wallpaper.
+              </div>
+            )}
+
             {[
               {
                 label: 'Apply to Home Screen',
-                desc: 'Updates your live home wallpaper card',
+                desc: 'Sets this card as your home wallpaper',
                 icon: HomeIcon,
-                target: 'Home Screen',
-                toast: 'Applied to Home Screen',
+                target: 'home' as ApplyTarget,
+                text: 'Home Screen',
               },
               {
                 label: 'Apply to Lock Screen',
-                desc: `Positioned at ${settings.lockPosition} of lock screen`,
+                desc: `Card sits at the ${settings.lockPosition} of the lock screen`,
                 icon: Lock,
-                target: 'Lock Screen',
-                toast: 'Applied to Lock Screen',
+                target: 'lock' as ApplyTarget,
+                text: 'Lock Screen',
               },
               {
                 label: 'Apply to Both',
-                desc: 'Syncs card, template, and surface everywhere',
+                desc: 'Same card on the home and lock screen',
                 icon: Layers,
-                target: 'Lock & Home Screen',
-                toast: 'Applied to Both',
+                target: 'both' as ApplyTarget,
+                text: 'Lock & Home Screen',
               },
             ].map((opt) => {
               const Icon = opt.icon;
@@ -965,12 +1288,9 @@ export default function App() {
                 <button
                   key={opt.label}
                   type="button"
-                  onClick={() => {
-                    setAppliedTargetLabel(opt.target);
-                    setActiveSheet(null);
-                    showToast(opt.toast);
-                  }}
-                  className="w-full rounded-2xl bg-[var(--chip-bg)] hover:opacity-90 border border-[var(--glass-border)] p-3.5 flex items-center gap-3 text-left transition-colors"
+                  disabled={engine.busy}
+                  onClick={() => void handleApplyTarget(opt.target, opt.text)}
+                  className="w-full rounded-2xl bg-[var(--chip-bg)] hover:opacity-90 border border-[var(--glass-border)] p-3.5 flex items-center gap-3 text-left transition-colors disabled:opacity-60"
                 >
                   <span
                     className="w-10 h-10 rounded-full flex items-center justify-center shrink-0"
@@ -987,6 +1307,45 @@ export default function App() {
                 </button>
               );
             })}
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                disabled={engine.busy}
+                onClick={() => void handleUseCurrentWallpaper()}
+                className="min-h-[46px] px-3 rounded-2xl bg-[var(--chip-bg)] border border-[var(--glass-border)] text-[11.5px] font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <ImageDown className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Keep my own wallpaper behind the card</span>
+              </button>
+              <button
+                type="button"
+                disabled={engine.busy}
+                onClick={() => void handleRestoreOriginal()}
+                className="min-h-[46px] px-3 rounded-2xl bg-[var(--chip-bg)] border border-[var(--glass-border)] text-[11.5px] font-semibold text-[var(--text-primary)] flex items-center justify-center gap-1.5 disabled:opacity-60"
+              >
+                <Undo2 className="w-3.5 h-3.5" style={{ color: 'var(--accent)' }} />
+                <span>Restore my original wallpaper</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={engine.busy}
+              onClick={() => {
+                if (engine.autoOn) void engine.disableAutoChange();
+                else setActiveSheet({ type: 'prepare-rotation' });
+              }}
+              className="w-full min-h-[46px] rounded-2xl border border-[var(--accent-border)] text-[12.5px] font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <Wand2 className="w-4 h-4" />
+              <span>
+                {engine.autoOn
+                  ? 'Auto-change is on. Tap to turn off'
+                  : `Auto-change through the day (${engine.plan.intervalLabel})`}
+              </span>
+            </button>
           </div>
         </BottomSheet>
 
@@ -1347,6 +1706,135 @@ export default function App() {
             </span>
             ?
           </p>
+        </BottomSheet>
+        {/* 6. Auto-change preparation */}
+        <BottomSheet
+          open={activeSheet?.type === 'prepare-rotation'}
+          onClose={() => setActiveSheet(null)}
+          title="Auto-change wallpaper"
+          subtitle="Sukhan prepares your cards. The phone then changes them by itself"
+          footer={
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveSheet(null)}
+                className="min-h-[44px] px-4 rounded-full bg-[var(--chip-bg)] border border-[var(--glass-border)] text-[13px] font-medium text-[var(--text-secondary)]"
+              >
+                Not now
+              </button>
+              <button
+                type="button"
+                disabled={engine.busy || !isNativeApp}
+                onClick={() => {
+                  setActiveSheet(null);
+                  void engine.enableAutoChange();
+                }}
+                className="flex-1 min-h-[44px] rounded-full text-[13px] font-semibold disabled:opacity-60"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-contrast)' }}
+              >
+                Start
+              </button>
+            </div>
+          }
+        >
+          {!isNativeApp ? (
+            <p className="text-[13px] text-[var(--text-secondary)]">
+              Auto-change needs the Sukhan Android app.
+            </p>
+          ) : (
+            <div className="space-y-2.5 text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+              <div className="rounded-2xl bg-[var(--chip-bg)] border border-[var(--glass-border)] p-3 space-y-1">
+                <div>
+                  <span className="font-semibold text-[var(--text-primary)]">Screen: </span>
+                  {settings.applyTarget === 'both'
+                    ? 'Home & Lock'
+                    : settings.applyTarget === 'home'
+                    ? 'Home'
+                    : 'Lock'}
+                </div>
+                <div>
+                  <span className="font-semibold text-[var(--text-primary)]">Changes: </span>
+                  {engine.plan.pinned ? 'never (a card is pinned)' : engine.plan.intervalLabel}
+                </div>
+                <div>
+                  <span className="font-semibold text-[var(--text-primary)]">Cards prepared: </span>
+                  {engine.plan.uniqueCards}
+                  {engine.plan.coverageHours > 0 ? ` (lasts about ${engine.plan.coverageHours}h)` : ''}
+                </div>
+              </div>
+              <p>
+                When you tap Start, the screen shows your cards one after another for about{' '}
+                {Math.max(2, Math.ceil(engine.plan.uniqueCards * 0.7))} seconds. Please keep the app open
+                and do not touch the screen.
+              </p>
+              <p>Open Sukhan every day or two to prepare new cards. Settings shows how many are left.</p>
+            </div>
+          )}
+        </BottomSheet>
+
+        {/* 7. Choose the current wallpaper photo */}
+        <BottomSheet
+          open={activeSheet?.type === 'pick-original'}
+          onClose={() => setActiveSheet(null)}
+          title="Keep your own wallpaper"
+          subtitle="Android does not let apps read your current wallpaper on this phone"
+          footer={
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setActiveSheet(null)}
+                className="min-h-[44px] px-4 rounded-full bg-[var(--chip-bg)] border border-[var(--glass-border)] text-[13px] font-medium text-[var(--text-secondary)]"
+              >
+                Skip
+              </button>
+              <button
+                type="button"
+                onClick={() => pickOriginalInputRef.current?.click()}
+                className="flex-1 min-h-[44px] rounded-full text-[13px] font-semibold"
+                style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-contrast)' }}
+              >
+                Choose my wallpaper photo
+              </button>
+            </div>
+          }
+        >
+          <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+            Choose the photo you use as your wallpaper now. Sukhan keeps a copy on this phone. You can then
+            put the card on top of it, and bring it back any time with Restore.
+          </p>
+        </BottomSheet>
+
+        {/* 8. No saved original */}
+        <BottomSheet
+          open={activeSheet?.type === 'restore-missing'}
+          onClose={() => setActiveSheet(null)}
+          title="No saved wallpaper yet"
+          subtitle="Sukhan has no copy of your own wallpaper"
+        >
+          <div className="space-y-2.5">
+            <p className="text-[12.5px] text-[var(--text-secondary)] leading-relaxed">
+              Choose the photo you used before, or go back to the wallpaper that came with your phone.
+            </p>
+            <button
+              type="button"
+              onClick={() => pickOriginalInputRef.current?.click()}
+              className="w-full min-h-[46px] rounded-full text-[13px] font-semibold"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-contrast)' }}
+            >
+              Choose my wallpaper photo
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveSheet(null);
+                void engine.resetToDefault(settings.applyTarget);
+              }}
+              className="w-full min-h-[46px] rounded-full bg-[var(--chip-bg)] border border-[var(--glass-border)] text-[13px] font-medium text-[var(--text-primary)] flex items-center justify-center gap-2"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Use the phone's default wallpaper</span>
+            </button>
+          </div>
         </BottomSheet>
       </section>
     </div>

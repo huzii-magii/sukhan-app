@@ -31,6 +31,7 @@ interface SettingsTabProps {
   onOpenLegalSheet: (kind: LegalDocKind) => void;
   onExportJson: () => void;
   onReplayOnboarding: () => void;
+  engineSection?: React.ReactNode;
 }
 
 export const SettingsTab: React.FC<SettingsTabProps> = ({
@@ -43,6 +44,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
   onOpenLegalSheet,
   onExportJson,
   onReplayOnboarding,
+  engineSection,
 }) => {
   const ToggleSwitch = ({
     checked,
@@ -261,7 +263,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
         <div>
           <h2 className="text-[13.5px] font-semibold text-[var(--text-primary)]">Rotation Mode</h2>
           <p className="text-[11.5px] text-[var(--text-secondary)] mt-0.5">
-            Choose whether Sukhan advances only while active or continuously.
+            Active Only changes the wallpaper when you tap Apply. Always Auto-Advance changes it by
+            itself through the day.
           </p>
         </div>
         <div className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[var(--chip-bg)] border border-[var(--glass-border)]">
@@ -533,7 +536,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
               Refresh lock screen automatically
             </div>
             <div className="text-[11px] text-[var(--text-secondary)]">
-              Respects Smart Rotation & gap rules
+              Same as Always Auto-Advance. Follows your gap rules
             </div>
           </div>
           <ToggleSwitch
@@ -543,6 +546,8 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           />
         </div>
       </section>
+
+      {engineSection}
 
       {/* Privacy & Data Trust Section */}
       <section className="rounded-[24px] sukhan-glass p-4 space-y-3.5">

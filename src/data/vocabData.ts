@@ -111,5 +111,5 @@ export const VOCAB_ENTRIES: SukhanEntry[] = RAW_VOCAB.map((v, idx) => ({
   durationSec: idx % 3 === 0 ? 10 : idx % 2 === 0 ? 15 : 5,
   frequencyPerDay: 3,
   enabled: idx < 18,
-  pinned: idx === 0,
+  pinned: false,
 }));

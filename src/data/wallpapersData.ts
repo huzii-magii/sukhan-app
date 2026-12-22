@@ -534,6 +534,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   lockPosition: 'center',
   showOnLockScreen: true,
   refreshLockAutomatically: true,
+  applyTarget: 'lock',
+  changeEveryMin: 0,
   onboardingCompleted: false,
   userGoal: 'Both',
   userLevel: 'Beginner',
